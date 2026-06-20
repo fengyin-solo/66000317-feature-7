@@ -1,6 +1,8 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
-import type { NFA, MatchResult, MatchStep, RegexTemplate, ASTNode } from '../types'
+import type { NFA, MatchResult, MatchStep, RegexTemplate, ASTNode, DebugHistory } from '../types'
+
+const MAX_HISTORY = 20
 
 const GROUP_COLORS = ['#ef4444', '#f97316', '#eab308', '#22c55e', '#3b82f6', '#8b5cf6', '#ec4899', '#14b8a6']
 
@@ -401,6 +403,8 @@ export const useRegexStore = defineStore('regex', () => {
   const ast = ref<ASTNode | null>(null)
   const error = ref('')
   const selectedTemplate = ref<string>('')
+  const history = ref<DebugHistory[]>([])
+  const currentHistoryId = ref<string | null>(null)
 
   const groupColors = GROUP_COLORS
 
@@ -424,12 +428,66 @@ export const useRegexStore = defineStore('regex', () => {
       matchResult.value = runMatch(built.states, built.startState, testString.value)
       ast.value = parseAST(pattern.value)
       currentStep.value = 0
+      saveToHistory()
     } catch (e: any) {
       error.value = e.message || '正则表达式解析错误'
       nfa.value = null
       matchResult.value = null
       ast.value = null
     }
+  }
+
+  function saveToHistory() {
+    const existingIndex = history.value.findIndex(
+      h => h.pattern === pattern.value && h.testString === testString.value
+    )
+    if (existingIndex !== -1) {
+      history.value.splice(existingIndex, 1)
+    }
+    const id = Date.now().toString()
+    const historyItem: DebugHistory = {
+      id,
+      pattern: pattern.value,
+      testString: testString.value,
+      matchResult: JSON.parse(JSON.stringify(matchResult.value)),
+      nfa: JSON.parse(JSON.stringify(nfa.value)),
+      ast: JSON.parse(JSON.stringify(ast.value)),
+      currentStep: currentStep.value,
+      createdAt: Date.now()
+    }
+    history.value.unshift(historyItem)
+    if (history.value.length > MAX_HISTORY) {
+      history.value = history.value.slice(0, MAX_HISTORY)
+    }
+    currentHistoryId.value = id
+  }
+
+  function loadHistory(id: string) {
+    const item = history.value.find(h => h.id === id)
+    if (!item) return
+    pattern.value = item.pattern
+    testString.value = item.testString
+    matchResult.value = JSON.parse(JSON.stringify(item.matchResult))
+    nfa.value = JSON.parse(JSON.stringify(item.nfa))
+    ast.value = JSON.parse(JSON.stringify(item.ast))
+    currentStep.value = item.currentStep
+    currentHistoryId.value = id
+    error.value = ''
+  }
+
+  function deleteHistory(id: string) {
+    const index = history.value.findIndex(h => h.id === id)
+    if (index !== -1) {
+      history.value.splice(index, 1)
+    }
+    if (currentHistoryId.value === id) {
+      currentHistoryId.value = null
+    }
+  }
+
+  function clearHistory() {
+    history.value = []
+    currentHistoryId.value = null
   }
 
   function setPattern(p: string) {
@@ -449,18 +507,32 @@ export const useRegexStore = defineStore('regex', () => {
     execute()
   }
 
+  function updateCurrentHistoryStep() {
+    if (currentHistoryId.value) {
+      const item = history.value.find(h => h.id === currentHistoryId.value)
+      if (item) {
+        item.currentStep = currentStep.value
+      }
+    }
+  }
+
   function stepForward() {
     if (matchResult.value && currentStep.value < matchResult.value.steps.length - 1) {
       currentStep.value++
+      updateCurrentHistoryStep()
     }
   }
 
   function stepBackward() {
-    if (currentStep.value > 0) currentStep.value--
+    if (currentStep.value > 0) {
+      currentStep.value--
+      updateCurrentHistoryStep()
+    }
   }
 
   function resetStep() {
     currentStep.value = 0
+    updateCurrentHistoryStep()
   }
 
   function play() {
@@ -468,6 +540,7 @@ export const useRegexStore = defineStore('regex', () => {
     const interval = setInterval(() => {
       if (matchResult.value && currentStep.value < matchResult.value.steps.length - 1) {
         currentStep.value++
+        updateCurrentHistoryStep()
       } else {
         isPlaying.value = false
         clearInterval(interval)
@@ -482,7 +555,9 @@ export const useRegexStore = defineStore('regex', () => {
   return {
     pattern, testString, currentStep, isPlaying, nfa, matchResult, ast, error,
     selectedTemplate, groupColors, matchHighlight,
+    history, currentHistoryId,
     execute, setPattern, setTestString, applyTemplate,
-    stepForward, stepBackward, resetStep, play, stop
+    stepForward, stepBackward, resetStep, play, stop,
+    saveToHistory, loadHistory, deleteHistory, clearHistory
   }
 })

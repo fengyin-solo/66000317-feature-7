@@ -55,3 +55,14 @@ export interface ASTNode {
   children?: ASTNode[]
   groupIndex?: number
 }
+
+export interface DebugHistory {
+  id: string
+  pattern: string
+  testString: string
+  matchResult: MatchResult | null
+  nfa: NFA | null
+  ast: ASTNode | null
+  currentStep: number
+  createdAt: number
+}
